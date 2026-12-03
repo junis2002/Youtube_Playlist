@@ -17,7 +17,8 @@
 | LOCAL-07 | 직장 | `e3cc8d3` 단일 실행기·작업 #3 복원·#4 중복 제거·#5 원곡 전달·비공개 1건 미리보기 통과 |
 | LOCAL-08 | 직장 | `3fabd74`에서 공식 수록곡 10개로 AI 추천과 오류 응답 거부 3종 확인. 수록곡 미선택 유지, 독립 평가 생략 |
 | LOCAL-09 | 직장 | `9c08296` · 독립 판정 3건, 기준선 보류 3건. Codex 응답 검증 3건, 모델명 미확인으로 모델별 비교 0건 |
-| LOCAL-10 | 미정 (집 또는 직장) | 기존 판정 파일과 LOCAL-09 원래 응답을 대조해 보고된 차이 확인 대기 |
+| LOCAL-10 | 직장 | `a247645` · 원본 대조 3건, 일치 2건. 〈팔레트〉 요청에서 사람은 〈Jam Jam〉, Codex는 〈Palette〉 선택. 차이 원인 미확인 |
+| LOCAL-11 | 집 또는 직장 | 1,001개 영상의 모의 등록 중단·재개와 CSV 대조. Windows 실행 대기 |
 
 ## 버전 확인
 
@@ -93,35 +94,49 @@ https://www.youtube.com/watch?v=j1uXcHwLhHM
 | 이름에게 | `JSOBF_WhqEM` 추천 |
 | 이 지금 (Instrumental) | 보류. 후보에서 해당 버전을 확인할 수 없었음 |
 
-사람 판정은 모델에 제공하지 않았고 세 응답 모두 앱의 검증을 통과했습니다. 사람 판정과 다른 추천이 1건 보고됐으며 해당 곡은 아직 특정하지 못했습니다. 모델 이름이 확인되지 않아 모델별 짝지은 사례는 0건입니다. 실제 트랙 확정·새 로그인·목록 쓰기 없이 서버 종료와 8503 포트 닫힘을 확인했습니다.
+사람 판정은 모델에 제공하지 않았고 세 응답 모두 앱의 검증을 통과했습니다. 사람 판정과 다른 추천이 1건 보고됐고, LOCAL-10에서 해당 곡을 확인했습니다. 모델 이름이 확인되지 않아 모델별 짝지은 사례는 0건입니다. 실제 트랙 확정·새 로그인·목록 쓰기 없이 서버 종료와 8503 포트 닫힘을 확인했습니다.
 
-## LOCAL-10 재개
+## LOCAL-10 원본 대조 결과
 
-11월 24일 직장 PC 작업은 LOCAL-09까지 마쳤습니다. LOCAL-10은 다음 작업 때 집 또는 직장 PC 중 한 곳에서 재개합니다.
+직장 PC에서 커밋 `a247645`로 기존 사람 판정 파일 3개와 당시 세 대화의 원래 응답을 대조했습니다. 세 건 모두 전체 사례 ID와 후보 ID 순서가 일치했습니다.
 
-파일 대조에는 기존 사람 판정 JSONL 3개와 확보한 원래 응답 JSON을 사용합니다. 사람 판정 파일은 직장 PC의 `local-reports/LOCAL-09/`에 있습니다. 집 PC를 선택하면 필요한 파일만 비공개로 복사해 사용하세요. 이 폴더는 Git 동기화 대상에서 제외됩니다.
+| 요청한 곡 | 사람 판정 | 원래 Codex 응답 | 대조 |
+| --- | --- | --- | --- |
+| 팔레트 | Jam Jam (잼잼) · `KWjDSRdIFgc` | Palette · `2C1Jg04INb4` | 다름 |
+| 이름에게 | `JSOBF_WhqEM` | `JSOBF_WhqEM` | 일치 |
+| 이 지금 (Instrumental) | 보류 | 보류 | 일치 |
 
-```text
-이번에 선택한 PC에서 LOCAL-10을 진행해 줘. 프로젝트 루트에서 py -3 tools/pc_sync.py pull을 실행하고 받은 커밋을 기록해 줘. 이번 목표는 LOCAL-09의 사람 판정과 원래 Codex 응답이 어느 곡에서 달랐는지 확인하는 거야.
+원본 대조 3건 중 일치 2건, 다름 1건입니다. 보고값만 대조한 사례와 확인 불가 사례는 각각 0건입니다. 〈팔레트〉 선택이 달랐던 이유는 미확인입니다. 기존 사람 판정 파일은 보존했고, 확인된 모델명이 없어 모델별 비교는 0건입니다. 파일 대조로 종료했으며 앱 실행·새 로그인·트랙 확정·재생목록 쓰기는 없었습니다.
 
-1. local-reports\LOCAL-09의 기존 *-human.jsonl 3개를 읽기 전용으로 사용해. 각 행의 전체 case_id, human, candidate_ids를 기준으로 삼아. LOCAL-09 때 사용한 해당 세 대화에서 원래 JSON 응답을 확보할 수 있으면 local-reports\LOCAL-10에 original-곡명.json 형식의 UTF-8 파일로 보관해 줘. 폴더가 없으면 만들어 줘. 원래 응답의 case_id·video_id·reason을 그대로 사용해. 파일의 날짜나 순번만으로 곡을 배정하지 마.
+원본을 다시 대조할 때는 사람 JSONL과 원래 응답 JSON을 사용합니다. 여러 원본을 처리하려면 파일마다 `--audit-reply`를 지정합니다.
 
-2. 아래 PowerShell로 대조해 줘. --audit-reply는 확보한 원래 응답마다 한 번씩 넣어. 결과는 곡별로 사람 선택 ID 또는 보류, 원래 응답 ID 또는 보류, 일치 여부를 적어 줘. 원본이 일부만 있으면 대조한 수와 원본이 없는 곡도 밝혀 줘.
-
-$labels = @(Get-ChildItem -LiteralPath '.\local-reports\LOCAL-09' -Filter '*-human.jsonl' -File | ForEach-Object { $_.FullName })
-$replyArgs = @()
-if (Test-Path -LiteralPath '.\local-reports\LOCAL-10') {
-    foreach ($file in (Get-ChildItem -LiteralPath '.\local-reports\LOCAL-10' -Filter 'original-*.json' -File)) {
-        $replyArgs += '--audit-reply', $file.FullName
-    }
-}
-if ($labels.Count -and $replyArgs.Count) { py -3 tools/evaluate_ai_reviews.py @labels @replyArgs }
-
-3. 원래 응답 JSON을 열 수 없는 곡은 보고서의 값과 대조할 수 있어. 이때는 원래 요청에서 곡명과 전체 case_id의 관계가 확인되거나, 저장 작업을 다시 열어 같은 입력·공식 후보로 만든 요청의 전체 case_id가 기존 판정 파일과 정확히 일치해야 해. 그 조건을 만족하면 위 표의 관찰값으로 대조하고 ‘보고값 대조’라고 표시해 줘. 원본 JSON을 새로 작성하지 마. 일치하는 사례를 찾지 못하면 ‘확인 불가’로 남겨 줘.
-
-4. 모델 이름을 확인할 수 있을 때만 별도 후속 시험을 한 곡까지 진행해 줘. 이미 설치된 Ollama의 정확한 모델 태그나 새 Codex 대화에 표시된 실제 모델 이름을 사용해. LOCAL-09의 사람 판정과 원래 추천을 보지 않은 모델에 같은 사례의 앱 요청만 전달해. 기존 사람 판정을 다시 입력할 필요 없어. 새 응답을 검증하고 ‘모델 응답 JSONL 다운로드’로 보관한 뒤, 받은 모델 JSONL과 기존 사람 JSONL을 함께 tools/evaluate_ai_reviews.py에 입력해. 같은 전체 case_id와 순서가 같은 후보에 대해서만 비교 수를 보고해. 원래 응답에는 나중에 확인한 모델 이름을 붙이지 마.
-
-원본 대조·보고값 대조·미확인 건수, 차이가 난 곡과 두 선택값, 모델별 후속 비교 수를 회신해 줘. 공개 정보만으로 차이의 이유를 모르면 ‘원인 미확인’으로 남겨 줘. 원본 파일만 대조하면 앱을 켤 필요가 없어. 실행했다면 이번 서버만 종료해 줘. 트랙 확정·새 로그인·실제 재생목록 쓰기는 생략해.
+```powershell
+py -3 tools/evaluate_ai_reviews.py 사람판정.jsonl --audit-reply 원래응답.json
 ```
+
+## LOCAL-11 · 영상 등록 중단 후 이어하기
+
+이번 오프라인 시험은 기존 영상 등록 코드와 CSV 다운로드 코드를 사용합니다. 임시 SQLite 작업에 서로 다른 가상 영상 ID 1,001개를 넣고 모의 재생목록에는 그중 1개를 미리 둡니다.
+
+1. 501번째 영상은 모의 목록에 추가한 직후 응답이 유실됩니다. 저장된 작업을 다시 열면 해당 영상을 목록과 대조해 처리합니다.
+2. 751번째 영상은 모의 할당량 초과로 한 번 거절됩니다. 같은 대상으로 다시 열어 남은 251개를 마칩니다.
+3. 완료 후 목록에 기존 1개와 신규 1,000개가 각각 한 번씩 있는지 확인합니다. 결과 CSV 1,001행의 순번·영상 ID·등록 상태를 DB와 대조하고, 영상 순서도 목록과 대조합니다. 완료 작업을 다시 실행한 뒤 추가 등록이 0건이고 CSV 바이트가 동일한지 확인합니다.
+
+**선택한 Windows PC에서 프로젝트 루트 PowerShell로 실행합니다.** 기존 Git 연결에서는 아래 명령을 사용하세요. 집 PC의 최초 연결은 `SYNC.md`의 집 역할 절차를 따르세요. 이 시험의 입력은 테스트가 직접 만들기 때문에 LOCAL-09·10 파일 복사는 필요하지 않습니다.
+
+```powershell
+py -3 tools/pc_sync.py pull
+if ($LASTEXITCODE -ne 0) { throw "PC 동기화 실패" }
+py -3 tools/pc_sync.py status
+
+$testPython = '.\.venv\Scripts\python.exe'
+if (-not (Test-Path -LiteralPath $testPython)) { $testPython = '.\video\.venv\Scripts\python.exe' }
+& $testPython .\video\tests\test_bulk_recovery.py -v
+if ($LASTEXITCODE -ne 0) { throw "LOCAL-11 실패" }
+```
+
+기존 통합 앱 또는 영상 앱의 가상환경을 사용하세요. 둘 다 없는 새 설치에서는 `py -3 -m venv video\.venv`로 환경을 만들고 `.\video\.venv\Scripts\python.exe -m pip install -r video\requirements.txt`로 의존성을 설치한 뒤 실행합니다. 시험은 실제 계정과 YouTube API를 사용하지 않습니다.
+
+회신에는 PC 역할, 받은 커밋, 실행한 테스트 이름, `Ran 1 test`와 `OK` 또는 실패 메시지를 적으세요. 50쌍 AI 성능 평가는 별도로 계속 열어 둡니다.
 
 [제품 로드맵](ROADMAP.md)
