@@ -117,7 +117,7 @@ def search_pending(store: Store, job: int, filters: Filters) -> None:
             try:
                 candidates = search(row["query"], filters)
             except Exception:
-                st.warning("검색 서비스가 응답하지 않았습니다. 네트워크와 yt-dlp 버전을 확인한 후 ‘이어서 검색’을 누르세요.")
+                st.session_state.video_notice = "검색 서비스가 응답하지 않았습니다. 네트워크와 yt-dlp 버전을 확인한 후 ‘이어서 검색’을 누르세요."
                 return
             store.match(job, row["pos"], row["query"], candidates)
         bar.progress(1.0, text="검색 완료")
@@ -431,9 +431,7 @@ def workspace(*, standalone: bool = False) -> None:
         st.caption("영상 URL은 바로 확정합니다. 검색 결과는 선택한 필터 적용 후 80점 이상이면 자동 확정합니다.")
         if st.button("이어서 검색", type="primary", disabled=not summary["pending"]):
             search_pending(store, job, filters)
-            rows = store.items(job)
-            if not any(r["status"] == "pending" for r in rows):
-                st.rerun()
+            st.rerun()
     with check:
         review(store, job, rows, filters)
     with output:

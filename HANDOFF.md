@@ -18,7 +18,8 @@
 | LOCAL-08 | 직장 | `3fabd74`에서 공식 수록곡 10개로 AI 추천과 오류 응답 거부 3종 확인. 수록곡 미선택 유지, 독립 평가 생략 |
 | LOCAL-09 | 직장 | `9c08296` · 독립 판정 3건, 기준선 보류 3건. Codex 응답 검증 3건, 모델명 미확인으로 모델별 비교 0건 |
 | LOCAL-10 | 직장 | `a247645` · 원본 대조 3건, 일치 2건. 〈팔레트〉 요청에서 사람은 〈Jam Jam〉, Codex는 〈Palette〉 선택. 차이 원인 미확인 |
-| LOCAL-11 | 집 또는 직장 | 1,001개 영상의 모의 등록 중단·재개와 CSV 대조. Windows 실행 대기 |
+| LOCAL-11 | 직장 | `404f1df` · Windows에서 영상 1,001개의 모의 등록 중단·재개와 CSV 대조 통과 |
+| LOCAL-12 | 집 또는 직장 | 검색 중단 후 재개, 등록 중 HTTP 429, 같은 작업의 동시 등록 시험. Windows 실행 대기 |
 
 ## 버전 확인
 
@@ -122,21 +123,30 @@ py -3 tools/evaluate_ai_reviews.py 사람판정.jsonl --audit-reply 원래응답
 2. 751번째 영상은 모의 할당량 초과로 한 번 거절됩니다. 같은 대상으로 다시 열어 남은 251개를 마칩니다.
 3. 완료 후 목록에 기존 1개와 신규 1,000개가 각각 한 번씩 있는지 확인합니다. 결과 CSV 1,001행의 순번·영상 ID·등록 상태를 DB와 대조하고, 영상 순서도 목록과 대조합니다. 완료 작업을 다시 실행한 뒤 추가 등록이 0건이고 CSV 바이트가 동일한지 확인합니다.
 
-**선택한 Windows PC에서 프로젝트 루트 PowerShell로 실행합니다.** 기존 Git 연결에서는 아래 명령을 사용하세요. 집 PC의 최초 연결은 `SYNC.md`의 집 역할 절차를 따르세요. 이 시험의 입력은 테스트가 직접 만들기 때문에 LOCAL-09·10 파일 복사는 필요하지 않습니다.
+직장 PC는 `404f1df`를 받아 기존 루트 `.venv`에서 `test_lost_ack_quota_resume_and_csv_for_1001_videos`를 실행했습니다. 결과는 `Ran 1 test in 17.299s`, `OK`입니다. 앱 서버 실행과 계정 로그인 없이 Windows 검증을 마쳤습니다.
+
+## LOCAL-12 · 검색과 등록 중단 시험
+
+다음 세 상황을 임시 SQLite DB와 모의 서비스로 검증합니다.
+
+1. **검색 중단 후 재개** — 검색 도중 서비스 오류가 나면 처리된 행과 남은 행이 화면 요약과 DB에 반영되는지 확인합니다. 새 화면 세션에서 같은 작업을 열고 검색을 이어서 완료한 행은 다시 검색하지 않는지 확인합니다.
+2. **등록 중 HTTP 429** — 이미 등록한 항목을 보존하고, 요청을 거절당한 항목은 대기 상태로 남기는지 확인합니다. 같은 대상에 다시 등록할 때 각 영상이 최종 목록에 한 번만 있어야 합니다.
+3. **같은 작업의 동시 등록** — 한 세션이 등록 중일 때 두 번째 세션이 같은 작업의 모의 API를 호출하거나 상태를 수정하는지 확인합니다. 첫 등록이 끝나고 다시 실행해도 추가 등록은 0건이어야 합니다.
+
+선택한 Windows PC의 프로젝트 루트 PowerShell에서 아래 블록을 실행하세요. 집 PC에서 처음 연결할 때는 `SYNC.md`의 `home` 절차를 사용하세요. 입력은 테스트가 생성하며 앱 서버, 계정 로그인, 실제 재생목록 및 이전 판정 파일은 사용하지 않습니다.
 
 ```powershell
 py -3 tools/pc_sync.py pull
 if ($LASTEXITCODE -ne 0) { throw "PC 동기화 실패" }
 py -3 tools/pc_sync.py status
+if ($LASTEXITCODE -ne 0) { throw "동기화 상태 확인 실패" }
 
 $testPython = '.\.venv\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $testPython)) { $testPython = '.\video\.venv\Scripts\python.exe' }
-& $testPython .\video\tests\test_bulk_recovery.py -v
-if ($LASTEXITCODE -ne 0) { throw "LOCAL-11 실패" }
+& $testPython -m unittest -v video.tests.test_search_resume video.tests.test_registration_interruptions
+if ($LASTEXITCODE -ne 0) { throw "LOCAL-12 실패" }
 ```
 
-기존 통합 앱 또는 영상 앱의 가상환경을 사용하세요. 둘 다 없는 새 설치에서는 `py -3 -m venv video\.venv`로 환경을 만들고 `.\video\.venv\Scripts\python.exe -m pip install -r video\requirements.txt`로 의존성을 설치한 뒤 실행합니다. 시험은 실제 계정과 YouTube API를 사용하지 않습니다.
-
-회신에는 PC 역할, 받은 커밋, 실행한 테스트 이름, `Ran 1 test`와 `OK` 또는 실패 메시지를 적으세요. 50쌍 AI 성능 평가는 별도로 계속 열어 둡니다.
+기존 통합 앱 또는 영상 앱의 가상환경을 사용하세요. 두 환경이 모두 없는 새 설치에서는 `py -3 -m venv video\.venv`와 `.\video\.venv\Scripts\python.exe -m pip install -r video\requirements.txt`로 준비할 수 있습니다. 실행한 PC 역할·받은 커밋·세 테스트의 결과와 전체 소요 시간을 회신하세요.
 
 [제품 로드맵](ROADMAP.md)
