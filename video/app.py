@@ -456,11 +456,13 @@ def workspace(*, standalone: bool = False) -> None:
         return
     service = None
     if mode.startswith("내 계정"):
-        with st.expander("Google 계정 인증", expanded=not (ROOT / "token.json").exists()):
-            try:
+        try:
+            with st.expander("Google 계정 인증", expanded=not (ROOT / "token.json").is_file()):
                 service = account()
-            except AuthError as error:
-                st.error(str(error))
+        except AuthError as error:
+            st.error(str(error))
+            # 버튼 클릭으로 화면이 다시 실행되면 account()가 저장된 연결을 한 번 확인한다.
+            st.button("저장된 연결 다시 확인", help="이 PC의 저장된 인증으로 다시 시도합니다.")
     jobs = store.jobs()
     with st.expander("파일 업로드 · 새 작업", expanded=not standalone or not jobs):
         new_input(store)

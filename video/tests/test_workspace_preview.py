@@ -4,7 +4,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from streamlit.testing.v1 import AppTest
 
@@ -66,3 +66,43 @@ class PreviewScreen(unittest.TestCase):
                 self.assertEqual(info.call_count, 2)
                 self.assertFalse(at.exception)
                 publish.assert_not_called()
+
+    def test_saved_connection_retry_keeps_pending_job_without_starting_login(self) -> None:
+        root = Path(self.enterContext(TemporaryDirectory()))
+        (root / "token.json").write_text("local-test-placeholder", encoding="utf-8")
+        store = app.Store(root / "data" / "checkpoint.sqlite3")
+        job = store.new_job("인증 재확인", [("첫 곡", "v0000000001"), ("둘째 곡", "v0000000002")], {})
+        before = (store.job(job), store.items(job))
+        self.enterContext(patch.object(app, "ROOT", root))
+        reason = "인증 서버에 연결하지 못했습니다. 잠시 후 다시 시도하세요."
+        service = self.enterContext(patch.object(app, "get_service", side_effect=[app.AuthError(reason), object()]))
+        upload = self.enterContext(patch.object(app, "save_client_secrets"))
+        publish = self.enterContext(patch.object(app, "publish"))
+        channel = self.enterContext(patch.object(app.Playlists, "channel_title", return_value="시험 채널"))
+
+        at = AppTest.from_string("from video.app import workspace\nworkspace()").run()
+        service.assert_not_called()
+        retry = "저장된 연결 다시 확인"
+        self.assertNotIn(retry, [b.label for b in at.button])
+        at.radio(key="video_mode").set_value("내 계정에 등록 (공식 API)").run()
+        auth_box = next(box for box in at.expander if box.label == "Google 계정 인증")
+        self.assertFalse(auth_box.proto.expanded)
+        self.assertFalse(auth_box.error)
+        self.assertNotIn(retry, [b.label for b in auth_box.button])
+        self.assertEqual([error.value for error in at.error], [reason])
+        self.assertEqual(at.selectbox(key="video_job_id").value, job)
+        service.assert_called_once_with(root, login=False)
+        channel.assert_not_called()
+
+        next(b for b in at.button if b.label == retry).click().run()
+        self.assertFalse(at.exception)
+        self.assertFalse(at.error)
+        self.assertNotIn(retry, [b.label for b in at.button])
+        self.assertEqual(at.selectbox(key="video_job_id").value, job)
+        self.assertTrue(any("등록 대기  2개" in t.value for t in at.text))
+        self.assertTrue(any("등록 성공 0" in t.value for t in at.caption))
+        self.assertEqual((store.job(job), store.items(job)), before)
+        self.assertEqual(service.call_args_list, [call(root, login=False)] * 2)
+        channel.assert_called_once()
+        upload.assert_not_called()
+        publish.assert_not_called()
