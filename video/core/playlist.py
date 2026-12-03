@@ -212,9 +212,19 @@ class Playlists:
         return {row["id"]: row["snippet"]["title"] for row in rows}
 
     def existing(self, playlist_id: str) -> set[str]:
-        rows = self._items(self.service.playlistItems(), part="contentDetails",
+        rows = self._items(self.service.playlistItems(), read_subject="재생목록", part="contentDetails",
                            playlistId=playlist_id, fields="nextPageToken,items(contentDetails/videoId)")
-        return {row["contentDetails"]["videoId"] for row in rows if row.get("contentDetails", {}).get("videoId")}
+        ids: set[str] = set()
+        for row in rows:
+            details = row.get("contentDetails", {}) if isinstance(row, dict) else None
+            if not isinstance(details, dict):
+                raise PlaylistError("재생목록 응답의 영상 정보를 읽지 못했습니다. 다시 조회하세요.")
+            video_id = details.get("videoId")
+            if video_id is not None and not isinstance(video_id, str):
+                raise PlaylistError("재생목록 응답의 영상 ID를 읽지 못했습니다. 다시 조회하세요.")
+            if video_id:
+                ids.add(video_id)
+        return ids
 
     def album_tracks(self, playlist_id: str) -> AlbumTracks:
         """공식 앨범 목록만 읽어 전체 행 수와 내보낼 수 있는 트랙을 반환한다."""
