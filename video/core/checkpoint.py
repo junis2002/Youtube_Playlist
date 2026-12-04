@@ -8,9 +8,10 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from filelock import FileLock
+if TYPE_CHECKING:
+    from filelock import FileLock
 
 
 class Store:
@@ -47,6 +48,9 @@ class Store:
             db.close()
 
     def lock(self, job: int) -> FileLock:
+        # 오프라인 작업 파일 이동에는 외부 패키지가 필요하지 않다.
+        from filelock import FileLock
+
         # 같은 작업을 두 탭에서 동시에 등록하는 일을 막는다.
         return FileLock(self.path.with_name(f"job-{job}.lock"), timeout=0)
 

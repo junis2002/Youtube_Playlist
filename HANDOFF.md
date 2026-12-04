@@ -22,7 +22,8 @@
 | LOCAL-12 | 직장 | `014f2db` · 검색 중단 후 재개, HTTP 429 후 등록 재개, 동시 등록 방지·완료 작업 재실행 통과 |
 | LOCAL-13 | 직장 | `8bb81ac` · 재인증 후 앱·Chrome에서 비공개 목록 대조 통과. 있음 1건·없음 1건, #6 등록 대기 2건 유지 |
 | LOCAL-14 | 직장 | `548da5a` · #7 재개 통과. 성공 2·중복 1·실패 0·대기 0, Chrome에서 비공개·두 영상 각 1회·순서 확인 |
-| LOCAL-15 | 직장 권장 | 로컬 영상·음원 DB 백업 및 새 폴더 복원. #7 완료 상태·#6 대기 상태와 원본 보존 검증 대기 |
+| LOCAL-15 | 직장 | `443dd80` · CLI 백업·복원 통과. #7·#6, 음원 3작업·5트랙, 원본 해시 보존 확인 |
+| LOCAL-16 | 직장 → 집 | 영상 작업 #7만 내보내고 집 PC에서 가져오기·재가져오기 검증 대기 |
 
 ## 버전 확인
 
@@ -177,10 +178,15 @@ if ($LASTEXITCODE -ne 0) { throw "LOCAL-12 실패" }
 
 ## LOCAL-15 · 작업 DB 백업과 별도 폴더 복원
 
-직장 PC에 남은 #6과 #7을 사용해 업데이트 전 작업을 보관하고 복원하는 기능을 검증합니다. PC 간 전송과 Windows 설치본 시험은 이후 단계에서 진행합니다.
+직장 Windows PC에서 `443dd80`의 PowerShell CLI로 백업을 만들고 별도 폴더에 복원했습니다. 백업에는 `manifest.json`, `video/data/checkpoint.sqlite3`, `music/.data/music.sqlite3` 세 파일만 있었습니다. 두 DB 모두 SHA-256과 SQLite 무결성 검사를 통과했고, 백업 전후 원본 DB의 SHA-256도 일치했습니다.
 
-1. 직장 PC의 프로젝트 루트에서 `py -3 tools/pc_sync.py pull`과 `py -3 tools/pc_sync.py status`를 실행합니다. 이 버전부터 작업 백업 기능을 사용할 수 있습니다.
-2. 사용하던 작업이 멈춘 상태에서 루트 `run.bat`으로 작업실을 열어 **작업 백업**을 선택하고 새 백업을 만듭니다. 생성된 백업을 선택해 새 폴더로 복원하고 두 경로를 기록합니다. 브라우저 제어가 어려우면 아래 PowerShell로 같은 기능을 실행할 수 있습니다.
+| 확인 항목 | 원본·복원본 대조 결과 |
+| --- | --- |
+| #7 · LOCAL-14.txt | 같은 대상 목록 ID, 입력 순서대로 `jNQXAC9IVRw / added`, `jNQXAC9IVRw / duplicate`, `j1uXcHwLhHM / added` |
+| #6 · LOCAL-13.txt | 두 행 모두 `pending` |
+| 음원 DB | 양쪽 모두 작업 3개·트랙 5개 |
+
+앱 서버를 실행하지 않았고 8503 포트에 수신 대기 프로세스가 없었습니다. 전체 DB 백업을 반복하는 명령은 다음과 같습니다.
 
 ```powershell
 $runId = [guid]::NewGuid().ToString('N')
@@ -192,8 +198,59 @@ py -3 tools/job_backup.py restore --backup "$backupPath" --output "$restorePath"
 if ($LASTEXITCODE -ne 0) { throw "복원 실패" }
 ```
 
-3. 백업 파일 목록을 확인합니다. 예상 파일은 `manifest.json`, `video/data/checkpoint.sqlite3`, 그리고 이 PC에 음원 작업 DB가 있는 경우 `music/.data/music.sqlite3`입니다. 복원 폴더에는 해당 DB들이 같은 상대 경로에 배치됩니다.
-4. Python 표준 라이브러리 `sqlite3`의 읽기 전용 연결로 원본과 복원본을 대조합니다. 영상 DB의 `jobs`에서 #7의 파일명·대상 목록 ID 일치 여부, `items`에서 `pos` 순으로 영상 ID·등록 상태를 확인합니다. 예상 상태는 `added, duplicate, added`이며 첫 두 행의 영상 ID가 같습니다. #6은 `pending` 두 행입니다. 음원 DB가 있으면 원본과 복원본의 작업 및 트랙 수를 대조합니다.
-5. 실행 PC, 받은 커밋, 사용 경로(화면 또는 명령), #7·#6 대조 결과, 음원 DB 대조 또는 부재 여부, 백업 파일 구성, 서버를 실행했으면 종료 여부를 회신합니다. 실계정 로그인이나 재생목록 쓰기는 필요하지 않습니다.
+## LOCAL-16 · 영상 작업 하나를 직장에서 집 PC로 옮기기
+
+완료된 직장 영상 작업 #7을 골라 집 PC의 영상 작업 목록에 추가합니다. 두 PC에서 단일 작업의 내용과 진행 상태를 확인하는 시험입니다. YouTube 로그인이나 원격 등록은 필요하지 않습니다.
+
+### 직장 PC에서 내보내기
+
+1. 프로젝트 루트에서 `py -3 tools/pc_sync.py pull`과 `py -3 tools/pc_sync.py status`를 실행하고 커밋을 기록합니다. `py -3 tools/video_job_transfer.py list`로 **#7 · LOCAL-14.txt**를 확인합니다.
+2. 아래 명령으로 #7 한 건을 내보냅니다. 재개 시 이미 파일이 있으면 `inspect`로 작업명·대상·행 수를 먼저 확인해 재사용합니다.
+
+```powershell
+$transferDir = '.\local-reports\LOCAL-16'
+New-Item -ItemType Directory -Force -Path $transferDir | Out-Null
+$file = Join-Path $transferDir 'LOCAL-16.playlist-job.json'
+if (-not (Test-Path -LiteralPath $file)) {
+    py -3 tools/video_job_transfer.py export --job 7 --output "$file"
+    if ($LASTEXITCODE -ne 0) { throw "내보내기 실패" }
+}
+py -3 tools/video_job_transfer.py inspect --input "$file" --rows
+if ($LASTEXITCODE -ne 0) { throw "인계 파일 확인 실패" }
+Get-FileHash -LiteralPath "$file" -Algorithm SHA256
+```
+
+3. 출력된 작업명·대상 목록 ID와 세 행을 LOCAL-14 원본과 대조합니다. 행은 순서대로 `jNQXAC9IVRw / added`, `jNQXAC9IVRw / duplicate`, `j1uXcHwLhHM / added`이고 대기는 0건입니다. 사용자 본인이 선택한 비공개 전달 수단으로 이 파일 하나를 집 PC에 옮기고, 전체 파일 SHA-256을 별도로 기록합니다. 이 파일에는 해당 작업의 입력과 대상 목록 ID가 포함됩니다.
+
+### 집 PC에서 가져오기
+
+1. 처음 GitHub를 연결한다면 `SYNC.md`의 기존 설치 전환 및 `init home` 절차를 사용합니다. 이미 연결했다면 `py -3 tools/pc_sync.py pull`, `py -3 tools/pc_sync.py status`로 소스 버전을 확인합니다. `py -3 tools/video_job_transfer.py list`로 기존 영상 작업의 번호와 개수를 기록합니다. 영상 DB가 없으면 기존 개수는 0입니다. [두 PC 동기화 안내](SYNC.md)
+2. 전달받은 파일을 `local-reports\LOCAL-16\LOCAL-16.playlist-job.json`에 두고 `Get-FileHash`의 결과를 직장 PC에서 기록한 SHA-256과 대조합니다. 일치하면 아래 명령으로 미리 본 뒤 가져옵니다.
+
+```powershell
+$file = '.\local-reports\LOCAL-16\LOCAL-16.playlist-job.json'
+py -3 tools/video_job_transfer.py inspect --input "$file" --rows
+if ($LASTEXITCODE -ne 0) { throw "인계 파일 확인 실패" }
+py -3 tools/video_job_transfer.py import --input "$file"
+if ($LASTEXITCODE -ne 0) { throw "가져오기 실패" }
+py -3 tools/video_job_transfer.py import --input "$file"
+if ($LASTEXITCODE -ne 0) { throw "재가져오기 실패" }
+py -3 tools/video_job_transfer.py list
+```
+
+3. 처음에는 집 PC에서 새 작업 번호가 배정되고, 같은 파일의 두 번째 가져오기에서는 같은 로컬 번호를 재사용해야 합니다. 기존 작업이 유지되고 전체 작업 수가 처음보다 1개만 늘었는지 확인합니다. 이미 완료한 시험을 다시 실행했다면 기존 가져오기 번호와 개수가 유지되는지 확인합니다.
+4. 집 DB에 실제로 저장된 작업까지 확인하려면 아래 명령의 `$localJob`에 가져오기 결과의 번호를 사용합니다. 집 PC에서 다시 내보낸 파일과 직장 원본의 전체 SHA-256이 일치하면 작업명, 저장된 대상, 행 순서와 등록 상태까지 보존된 것입니다.
+
+```powershell
+$localJob = [int](Read-Host '가져오기 결과의 집 PC 작업 번호')
+$copy = Join-Path '.\Temp' ("LOCAL-16-" + [guid]::NewGuid().ToString('N') + '.playlist-job.json')
+py -3 tools/video_job_transfer.py export --job $localJob --output "$copy"
+if ($LASTEXITCODE -ne 0) { throw "집 PC 검증용 내보내기 실패" }
+if ((Get-FileHash -LiteralPath $file).Hash -ne (Get-FileHash -LiteralPath $copy).Hash) {
+    throw "집 PC에 저장된 작업과 원본의 내용이 다릅니다"
+}
+```
+
+양쪽 커밋, 파일 해시 일치 여부, 집 PC의 작업 수 변화와 재가져오기 결과를 회신합니다. 두 PC를 모두 쓸 수 없는 날에는 직장 내보내기와 집 가져오기를 나누어 기록합니다.
 
 [제품 로드맵](ROADMAP.md)

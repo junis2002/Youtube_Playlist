@@ -27,6 +27,7 @@ ai-observation-*.json
 /Temp/
 /temp/
 *transfer*.txt
+*.playlist-job.json
 # 입력 목록과 브라우저·OAuth 파일의 다운로드 사본
 /LOCAL-*.txt
 /music/LOCAL-*.txt
