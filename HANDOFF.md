@@ -22,7 +22,7 @@
 | LOCAL-12 | 직장 | `014f2db` · 검색 중단 후 재개, HTTP 429 후 등록 재개, 동시 등록 방지·완료 작업 재실행 통과 |
 | LOCAL-13 | 직장 | `8bb81ac` · 재인증 후 앱·Chrome에서 비공개 목록 대조 통과. 있음 1건·없음 1건, #6 등록 대기 2건 유지 |
 | LOCAL-14 | 직장 | `548da5a` · #7 재개 통과. 성공 2·중복 1·실패 0·대기 0, Chrome에서 비공개·두 영상 각 1회·순서 확인 |
-| LOCAL-15 | 직장 | `443dd80` · CLI 백업·복원 통과. #7·#6, 음원 3작업·5트랙, 원본 해시 보존 확인 |
+| LOCAL-15 | 직장 | `443dd80` 최초 통과, `a89bf31` 재검증 통과. #7·#6, 음원 3작업·5트랙 및 기존 백업·복원본 보존 확인 |
 | LOCAL-16 | 직장 → 집 | 영상 작업 #7만 내보내고 집 PC에서 가져오기·재가져오기 검증 대기 |
 
 ## 버전 확인
@@ -178,7 +178,7 @@ if ($LASTEXITCODE -ne 0) { throw "LOCAL-12 실패" }
 
 ## LOCAL-15 · 작업 DB 백업과 별도 폴더 복원
 
-직장 Windows PC에서 `443dd80`의 PowerShell CLI로 백업을 만들고 별도 폴더에 복원했습니다. 백업에는 `manifest.json`, `video/data/checkpoint.sqlite3`, `music/.data/music.sqlite3` 세 파일만 있었습니다. 두 DB 모두 SHA-256과 SQLite 무결성 검사를 통과했고, 백업 전후 원본 DB의 SHA-256도 일치했습니다.
+직장 Windows PC에서 `443dd80`의 PowerShell CLI로 백업을 만들고 별도 폴더에 복원했습니다. 같은 PC에서 `a89bf31`로 업데이트한 뒤 새 경로를 사용해 재검증했고, 이전 백업과 복원본도 보존했습니다. 두 실행 모두 백업에는 `manifest.json`, `video/data/checkpoint.sqlite3`, `music/.data/music.sqlite3` 세 파일만 있었습니다. 두 DB 모두 SHA-256과 SQLite 무결성 검사를 통과했고, 백업 전후 원본 DB의 SHA-256도 일치했습니다.
 
 | 확인 항목 | 원본·복원본 대조 결과 |
 | --- | --- |
