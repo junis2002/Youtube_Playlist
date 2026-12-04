@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 from collections import Counter
@@ -21,14 +22,14 @@ if __package__:
     from .core.checkpoint import Store
     from .core.parser import build_inputs, read_file, video_id
     from .core.playlist import ALBUM_PLAYLIST_ID, VIDEO_ID, AlbumTrack, PlaylistError, PlaylistInfo, Playlists, quick_links, quota_day
-    from .core.register import publish
+    from .core.register import next_registration_item, publish
     from .core.searcher import Filters, search
 else:
     from core.auth import AuthError, get_service, save_client_secrets
     from core.checkpoint import Store
     from core.parser import build_inputs, read_file, video_id
     from core.playlist import ALBUM_PLAYLIST_ID, VIDEO_ID, AlbumTrack, PlaylistError, PlaylistInfo, Playlists, quick_links, quota_day
-    from core.register import publish
+    from core.register import next_registration_item, publish
     from core.searcher import Filters, search
 
 ROOT = Path(__file__).resolve().parent
@@ -370,17 +371,39 @@ def api_panel(store: Store, job: int, rows: list[dict[str, Any]], service: Any) 
     compare_membership(api, cache, job, active_id, rows)
     update_meter()
     ready = bool(remaining and (active_id or title.strip()))
-    if st.button("등록 이어서 진행", type="primary", disabled=not ready):
+    upcoming = next_registration_item(rows)
+    if upcoming:
+        st.caption(f"다음 1건 · 입력 {upcoming['pos']}번 · {upcoming['query']} · {upcoming['video']}")
+    elif remaining:
+        st.caption("한 건씩 처리할 대기 항목이 없습니다. 이전 실패 항목은 ‘등록 이어서 진행’으로 재시도하세요.")
+    selected_row = (upcoming["pos"], upcoming["video"]) if upcoming else None
+    # 표시한 행, 계정 또는 대상이 바뀌면 이전 버튼의 클릭은 새 요청에 사용하지 않는다.
+    context = [cache.token_version, job, selected_row, active_id, title, description, privacy]
+    button_id = hashlib.sha256(json.dumps(context).encode()).hexdigest()
+    single, batch = st.columns(2)
+    run_one = single.button("다음 1건만 처리", disabled=not ready or selected_row is None,
+                            key=f"video-single-{button_id}",
+                            help="새 재생목록을 선택하면 목록을 만듭니다. 영상이 목록에 없으면 1개 추가하고, 이미 있으면 결과만 저장합니다.")
+    run_all = batch.button("등록 이어서 진행", type="primary", disabled=not ready,
+                           help="이전 실패 항목을 포함해 남은 확정 항목 전체를 처리합니다.")
+    if (run_one and selected_row is not None) or run_all:
         cache.membership = None
         bar = st.progress(0.0)
+        outcome = ""
         def progress(done: int, total: int, text: str) -> None:
+            nonlocal outcome
+            outcome = text
             bar.progress(done/max(total, 1), text=text)
             spent = store.usage(quota_day())
             meter.caption(f"이 PC 오늘 예상 사용 {spent:,}유닛 · 기본 한도 기준 잔여 약 {max(0,10000-spent):,}유닛")
         try:
-            publish(store, job, api, target, title, description, privacy, progress)
+            publish(store, job, api, active_id if run_one else target, title, description, privacy, progress,
+                    only_item=selected_row if run_one else None)
         except PlaylistError as error:
             st.session_state["video_notice"] = str(error)
+        else:
+            if run_one:
+                st.session_state["video_step_result"] = outcome
         st.rerun()
 
 
@@ -441,6 +464,8 @@ def album_reader(store: Store, initial_id: str, *, on_choose: Callable[[AlbumTra
 def workspace(*, standalone: bool = False) -> None:
     """같은 저장소를 사용해 독립 앱과 통합 앱에서 영상 작업을 연다."""
     store = Store(ROOT / "data" / "checkpoint.sqlite3")
+    if outcome := st.session_state.pop("video_step_result", ""):
+        st.info(outcome)
     if message := st.session_state.pop("video_notice", ""):
         st.warning(message)
     initial_id = st.query_params.get("album", "") if standalone else ""

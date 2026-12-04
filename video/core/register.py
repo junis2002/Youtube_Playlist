@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
+from typing import Any
 
 from filelock import Timeout
 
@@ -10,28 +11,49 @@ from .checkpoint import Store
 from .playlist import PlaylistError, Playlists, Rejected, VideoUnavailable
 
 
+def next_registration_item(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """입력 순서로 받은 행 중 한 건 실행 대상인 첫 행을 고른다."""
+    return next((row for row in rows if row["status"] in {"High", "Manual"} and row["video"]
+                 and row["registration"] in {"pending", "sending"}), None)
+
+
 def publish(
     store: Store, job: int, api: Playlists, target: str | None, title: str,
-    description: str, privacy: str, progress: Callable[[int, int, str], None],
+    description: str, privacy: str, progress: Callable[[int, int, str], None], *, only_item: tuple[int, str] | None = None,
 ) -> str:
     try:
         with store.lock(job):
-            return _publish_locked(store, job, api, target, title, description, privacy, progress)
+            return _publish_locked(store, job, api, target, title, description, privacy, progress, only_item=only_item)
     except Timeout:
         raise PlaylistError("다른 창에서 이 작업을 처리하고 있습니다. 그 창의 처리가 끝난 뒤 이어서 진행하세요.") from None
 
 
 def _publish_locked(
     store: Store, job: int, api: Playlists, target: str | None, title: str,
-    description: str, privacy: str, progress: Callable[[int, int, str], None],
+    description: str, privacy: str, progress: Callable[[int, int, str], None], *, only_item: tuple[int, str] | None,
 ) -> str:
     task = store.job(job)
     saved = task["playlist"]
-    if saved and target and saved != target:
-        raise PlaylistError("이 작업은 이미 다른 재생목록에 연결되어 있습니다. 새 대상으로 등록하려면 새 작업을 만드세요.")
-    approved = [r for r in store.items(job) if r["status"] in {"High", "Manual"} and r["video"]]
-    if not approved:
-        raise PlaylistError("먼저 영상을 검색하거나 검토 화면에서 후보를 확정하세요.")
+    if saved and saved != target:
+        if only_item is not None:
+            raise PlaylistError("대상 재생목록이 바뀌었습니다. 등록 미리보기에서 목록과 다음 항목을 확인한 뒤 다시 누르세요.")
+        if target:
+            raise PlaylistError("이 작업은 이미 다른 재생목록에 연결되어 있습니다. 새 대상으로 등록하려면 새 작업을 만드세요.")
+    rows = store.items(job)
+    completed_label = "등록 처리 완료"
+    if only_item is not None:
+        # 사용자가 본 행을 다른 창이 처리했으면 다음 행을 대신 등록할 수 없다.
+        item = next_registration_item(rows)
+        if item is None:
+            raise PlaylistError("한 건씩 처리할 대기 항목이 없습니다. 이전 실패 항목은 ‘등록 이어서 진행’으로 재시도하세요.")
+        if (item["pos"], item["video"]) != only_item:
+            raise PlaylistError("다음 항목이 바뀌었습니다. 등록 미리보기에서 입력 번호와 영상 ID를 확인한 뒤 다시 누르세요.")
+        approved = [item]
+        completed_label = f"입력 {item['pos']}번 ({item['video']}) 1건 처리"
+    else:
+        approved = [r for r in rows if r["status"] in {"High", "Manual"} and r["video"]]
+        if not approved:
+            raise PlaylistError("먼저 영상을 검색하거나 검토 화면에서 후보를 확정하세요.")
     playlist_id = saved or target
     if not playlist_id:
         if task["creating"]:
@@ -77,5 +99,5 @@ def _publish_locked(
                 status = "added"
         store.mark(job, pos, status)
         counts[status] += 1
-    report("등록 처리 완료")
+    report(completed_label)
     return playlist_id
