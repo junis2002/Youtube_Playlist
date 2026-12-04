@@ -3,6 +3,7 @@
 import json
 import sqlite3
 from dataclasses import asdict
+from pathlib import Path
 
 import streamlit as st
 from filelock import Timeout
@@ -11,8 +12,12 @@ from music import app as music
 from music.ai_review_ui import show_track_review
 from music.core.public_search import valid_video_id
 from music.pages.음원_검색 import album_search, clear_albums
+from tools.backup_ui import backup_workspace
 from video import app as video
 from video.core.playlist import AlbumTrack
+
+
+PROJECT_ROOT = Path(__file__).resolve().parent
 
 
 def music_store() -> music.Checkpoint:
@@ -93,14 +98,16 @@ def main() -> None:
     st.title("재생목록 작업실")
     if next_view := st.session_state.pop("next_workspace_view", None):
         st.session_state.workspace_view = next_view
-    view = st.radio("작업 화면", ["영상 목록", "음원 목록", "앨범 수록곡"], horizontal=True,
+    view = st.radio("작업 화면", ["영상 목록", "음원 목록", "앨범 수록곡", "작업 백업"], horizontal=True,
                     key="workspace_view", on_change=clear_album_context)
     if view == "영상 목록":
         video.workspace()
     elif view == "음원 목록":
         music.workspace(on_lookup=lookup_input, on_prepare=prepare_music_job)
-    else:
+    elif view == "앨범 수록곡":
         album_workspace()
+    else:
+        backup_workspace(PROJECT_ROOT)
 
 
 if __name__ == "__main__":
