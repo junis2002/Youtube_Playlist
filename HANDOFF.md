@@ -23,7 +23,7 @@
 | LOCAL-13 | 직장 | `8bb81ac` · 재인증 후 앱·Chrome에서 비공개 목록 대조 통과. 있음 1건·없음 1건, #6 등록 대기 2건 유지 |
 | LOCAL-14 | 직장 | `548da5a` · #7 재개 통과. 성공 2·중복 1·실패 0·대기 0, Chrome에서 비공개·두 영상 각 1회·순서 확인 |
 | LOCAL-15 | 직장 | `443dd80` 최초 통과, `a89bf31` 재검증 통과. #7·#6, 음원 3작업·5트랙 및 기존 백업·복원본 보존 확인 |
-| LOCAL-16 | 직장 → 집 | 영상 작업 #7만 내보내고 집 PC에서 가져오기·재가져오기 검증 대기 |
+| LOCAL-16 | 직장 → 집 | 직장 `b6684a4`에서 #7 내보내기·세 행 대조 통과. 집 PC의 가져오기·재가져오기·재내보내기 검증 대기 |
 
 ## 버전 확인
 
@@ -200,7 +200,9 @@ if ($LASTEXITCODE -ne 0) { throw "복원 실패" }
 
 ## LOCAL-16 · 영상 작업 하나를 직장에서 집 PC로 옮기기
 
-완료된 직장 영상 작업 #7을 골라 집 PC의 영상 작업 목록에 추가합니다. 두 PC에서 단일 작업의 내용과 진행 상태를 확인하는 시험입니다. YouTube 로그인이나 원격 등록은 필요하지 않습니다.
+직장 PC의 `b6684a4`에서 **#7 · LOCAL-14.txt** 한 건을 새 파일로 내보냈습니다. `inspect --rows`로 작업명, 대상 목록 ID, 세 행의 영상 ID와 상태(등록 성공·중복·등록 성공)를 입력 순서대로 대조하고 파일의 SHA-256을 기록했습니다. 원본 DB는 보존됐으며 앱 서버 실행이나 YouTube 로그인 없이 완료했습니다.
+
+다음은 인계 파일을 집 PC로 옮겨 기존 작업이 보존되는지 확인하는 단계입니다. 직장에서 기록한 SHA-256을 준비한 뒤 [집 PC에서 가져오기](#집-pc에서-가져오기)부터 진행하세요.
 
 ### 직장 PC에서 내보내기
 
@@ -229,6 +231,10 @@ Get-FileHash -LiteralPath "$file" -Algorithm SHA256
 
 ```powershell
 $file = '.\local-reports\LOCAL-16\LOCAL-16.playlist-job.json'
+$expected = (Read-Host '직장에서 기록한 파일 SHA-256').Trim()
+if ($expected -notmatch '^[0-9a-fA-F]{64}$') { throw "직장 파일의 SHA-256 64자리를 확인하세요" }
+$received = (Get-FileHash -LiteralPath $file -Algorithm SHA256 -ErrorAction Stop).Hash
+if ($received -ne $expected) { throw "직장 파일과 SHA-256이 다릅니다" }
 py -3 tools/video_job_transfer.py inspect --input "$file" --rows
 if ($LASTEXITCODE -ne 0) { throw "인계 파일 확인 실패" }
 py -3 tools/video_job_transfer.py import --input "$file"
