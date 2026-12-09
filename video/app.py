@@ -21,14 +21,16 @@ if __package__:
     from .core.auth import AuthError, get_service, save_client_secrets
     from .core.checkpoint import Store
     from .core.parser import build_inputs, read_file, video_id
-    from .core.playlist import ALBUM_PLAYLIST_ID, VIDEO_ID, AlbumTrack, PlaylistError, PlaylistInfo, Playlists, quick_links, quota_day
+    from .core.playlist import (ALBUM_PLAYLIST_ID, VIDEO_ID, AlbumTrack, PlaylistError, PlaylistInfo, Playlists,
+                                SavedTargetAudit, quick_links, quota_day)
     from .core.register import next_registration_item, publish
     from .core.searcher import Filters, search
 else:
     from core.auth import AuthError, get_service, save_client_secrets
     from core.checkpoint import Store
     from core.parser import build_inputs, read_file, video_id
-    from core.playlist import ALBUM_PLAYLIST_ID, VIDEO_ID, AlbumTrack, PlaylistError, PlaylistInfo, Playlists, quick_links, quota_day
+    from core.playlist import (ALBUM_PLAYLIST_ID, VIDEO_ID, AlbumTrack, PlaylistError, PlaylistInfo, Playlists,
+                              SavedTargetAudit, quick_links, quota_day)
     from core.register import next_registration_item, publish
     from core.searcher import Filters, search
 
@@ -232,6 +234,15 @@ class MembershipCheck:
 
 
 @dataclass
+class CompletedCheck:
+    job: int
+    playlist_id: str
+    rows: tuple[tuple[int, str, str], ...]
+    result: SavedTargetAudit
+    checked_at: str
+
+
+@dataclass
 class ApiPreview:
     token_version: tuple[int, ...] | None
     channel: str = ""
@@ -240,6 +251,11 @@ class ApiPreview:
     # 중복 조회를 줄이되 토큰 교체와 사용자 새로고침 시 다시 조회한다.
     details: dict[str, PlaylistInfo | None] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)
+    completed: CompletedCheck | None = None
+
+    def clear_checks(self) -> None:
+        self.membership = None
+        self.completed = None
 
 
 def preview_cache() -> ApiPreview:
@@ -300,6 +316,43 @@ def compare_membership(api: Playlists, cache: ApiPreview, job: int, playlist_id:
                       for vid in ids], hide_index=True)
 
 
+def compare_completed(api: Playlists, cache: ApiPreview, job: int, playlist_id: str | None,
+                      rows: list[dict[str, Any]]) -> None:
+    completed = tuple((r["pos"], r["video"], r["registration"]) for r in rows
+                      if r["status"] in READY and r["registration"] in DONE
+                      and isinstance(r["video"], str) and VIDEO_ID.fullmatch(r["video"]))
+    saved = cache.completed
+    if saved and (saved.job != job or saved.playlist_id != playlist_id or saved.rows != completed):
+        cache.completed = None
+    if not playlist_id or not completed:
+        return
+
+    ids = list(dict.fromkeys(vid for _, vid, _ in completed))
+    scope = hashlib.sha256(json.dumps([cache.token_version, job, playlist_id, completed]).encode()).hexdigest()
+    if st.button("완료된 영상과 실제 목록 대조", key=f"video-completed-{scope}",
+                 help="저장된 목록의 소유 채널을 확인하고 등록 성공·중복 처리된 영상의 실제 포함 횟수를 조회합니다."):
+        cache.completed = None
+        try:
+            with st.spinner("저장된 재생목록을 확인하는 중…"):
+                audit = api.audit_saved_target(playlist_id, ids)
+        except PlaylistError as error:
+            st.error(str(error))
+            return
+        cache.completed = CompletedCheck(job, playlist_id, completed, audit,
+                                          datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z"))
+    if checked := cache.completed:
+        audit = checked.result
+        ownership = {True: "로그인 채널과 일치", False: "로그인 채널과 다름", None: "확인 불가"}
+        st.text(f"목록 소유 채널  {ownership[audit.owned]}\n목록 제목  {audit.title or '확인 불가'}\n"
+                f"공개 범위  {audit.privacy or '확인 불가'}")
+        st.caption(f"조회 시각 {checked.checked_at} · 로컬 완료 {len(completed):,}행 · 고유 영상 {len(ids):,}개")
+        if audit.total is None:
+            st.info("실제 목록의 전체 항목 수와 영상별 포함 횟수를 확인할 수 없습니다.")
+        else:
+            st.caption(f"실제 목록 전체 {audit.total:,}개")
+            st.dataframe([{"영상 ID": vid, "실제 목록 내 횟수": audit.counts[vid]} for vid in ids], hide_index=True)
+
+
 def api_panel(store: Store, job: int, rows: list[dict[str, Any]], service: Any) -> None:
     today = quota_day()
     remaining = sum(1 for r in rows if r["status"] in READY and r["registration"] not in DONE)
@@ -317,7 +370,7 @@ def api_panel(store: Store, job: int, rows: list[dict[str, Any]], service: Any) 
     cache = preview_cache()
     if st.button("등록 정보 새로고침"):
         cache.channel = ""
-        cache.membership = None
+        cache.clear_checks()
         cache.details.clear()
         cache.errors.clear()
     if not cache.channel:
@@ -369,6 +422,7 @@ def api_panel(store: Store, job: int, rows: list[dict[str, Any]], service: Any) 
     st.text(f"로그인 채널  {cache.channel}\n대상 재생목록  {display_name}\n"
             f"공개 범위  {display_privacy}\n등록 대기  {remaining:,}개")
     compare_membership(api, cache, job, active_id, rows)
+    compare_completed(api, cache, job, state["playlist"], rows)
     update_meter()
     ready = bool(remaining and (active_id or title.strip()))
     upcoming = next_registration_item(rows)
@@ -387,7 +441,7 @@ def api_panel(store: Store, job: int, rows: list[dict[str, Any]], service: Any) 
     run_all = batch.button("등록 이어서 진행", type="primary", disabled=not ready,
                            help="이전 실패 항목을 포함해 남은 확정 항목 전체를 처리합니다.")
     if (run_one and selected_row is not None) or run_all:
-        cache.membership = None
+        cache.clear_checks()
         bar = st.progress(0.0)
         outcome = ""
         def progress(done: int, total: int, text: str) -> None:
@@ -475,7 +529,7 @@ def workspace(*, standalone: bool = False) -> None:
         modes.append(album_mode)
     mode = st.radio("작업 방식", modes, index=2 if initial_id else 0, horizontal=True, key="video_mode")
     if mode != modes[1] and (cache := st.session_state.get("video_api_preview")):
-        cache.membership = None
+        cache.clear_checks()
     if mode == album_mode:
         album_reader(store, initial_id if ALBUM_PLAYLIST_ID.fullmatch(initial_id) else "")
         return

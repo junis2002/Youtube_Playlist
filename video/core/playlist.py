@@ -31,6 +31,15 @@ class PlaylistInfo:
 
 
 @dataclass(frozen=True)
+class SavedTargetAudit:
+    owned: bool | None
+    title: str
+    privacy: str
+    total: int | None
+    counts: dict[str, int]
+
+
+@dataclass(frozen=True)
 class AlbumTrack:
     video_id: str
     title: str
@@ -140,6 +149,29 @@ def _album_track(row: object) -> AlbumTrack | None:
                       position if type(position) is int and position >= 0 else None)
 
 
+def _single_row(page: object) -> dict[str, Any]:
+    if isinstance(page, dict) and "nextPageToken" not in page and "error" not in page:
+        rows = page.get("items")
+        if isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict):
+            return rows[0]
+    return {}
+
+
+def _resource_id(value: object) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]+", value) is not None
+
+
+def _playlist_info(row: object) -> PlaylistInfo | None:
+    if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]:
+        return None
+    snippet, status = row.get("snippet"), row.get("status")
+    title = snippet.get("title") if isinstance(snippet, dict) else None
+    privacy = status.get("privacyStatus") if isinstance(status, dict) else None
+    # API 응답에 없는 제목·공개 범위를 추측하면 다른 목록으로 오인할 수 있다.
+    return PlaylistInfo(row["id"], title.strip() if isinstance(title, str) else "",
+                        privacy if privacy in ("private", "unlisted", "public") else "")
+
+
 class Playlists:
     def __init__(self, service: Resource, charge: Callable[[int], None]) -> None:
         self.service = service
@@ -157,14 +189,18 @@ class Playlists:
                 raise PlaylistError(f"{read_subject} 응답을 받지 못했습니다. 연결을 확인하고 다시 조회하세요.") from None
             raise PlaylistError("YouTube의 응답을 확인하지 못했습니다. 인터넷 연결과 대상 재생목록을 확인한 뒤 이어서 진행하세요.") from None
 
-    def _items(self, resource: Resource, *, read_subject: str = "", **params: Any) -> Iterator[dict[str, Any]]:
+    def _items(self, resource: Resource, *, read_subject: str = "", strict: bool = False,
+               **params: Any) -> Iterator[dict[str, Any]]:
         seen_tokens: set[str] = set()
         while True:
             page = self._call(resource.list(**params, maxResults=50), 1, read_subject=read_subject)
-            if not isinstance(page, dict) or not isinstance(page.get("items", []), list):
+            if (not isinstance(page, dict) or not isinstance(page.get("items", []), list)
+                    or (strict and ("error" in page or "items" not in page))):
                 raise PlaylistError("목록 응답을 읽을 수 없습니다. 잠시 후 다시 조회하세요.")
             yield from page.get("items", [])
             token = page.get("nextPageToken")
+            if strict and "nextPageToken" in page and (not token or not page["items"]):
+                raise PlaylistError("목록의 다음 페이지를 확인할 수 없습니다. 잠시 후 다시 조회하세요.")
             if not token:
                 return
             if not isinstance(token, str) or token in seen_tokens:
@@ -188,14 +224,8 @@ class Playlists:
         rows = self._items(self.service.playlists(), read_subject="재생목록", part="snippet,status",
                            fields="nextPageToken,items(id,snippet/title,status/privacyStatus)", **params)
         for row in rows:
-            if not isinstance(row, dict) or not isinstance(row.get("id"), str) or not row["id"]:
-                continue
-            snippet, status = row.get("snippet"), row.get("status")
-            title = snippet.get("title") if isinstance(snippet, dict) else None
-            privacy = status.get("privacyStatus") if isinstance(status, dict) else None
-            # API 응답에 없는 제목·공개 범위를 추측하면 다른 목록으로 오인할 수 있다.
-            yield PlaylistInfo(row["id"], title.strip() if isinstance(title, str) else "",
-                               privacy if privacy in ("private", "unlisted", "public") else "")
+            if info := _playlist_info(row):
+                yield info
 
     def mine_info(self) -> dict[str, PlaylistInfo]:
         """자신의 목록을 모두 조회하고 선택 ID별 제목과 공개 범위를 제공한다."""
@@ -204,6 +234,59 @@ class Playlists:
     def playlist_info(self, playlist_id: str) -> PlaylistInfo | None:
         """체크포인트에 저장된 대상 목록의 현재 메타데이터를 조회한다."""
         return next((info for info in self._playlist_infos(id=playlist_id) if info.id == playlist_id), None)
+
+    def audit_saved_target(self, playlist_id: str, video_ids: Iterable[str]) -> SavedTargetAudit:
+        """로그인 채널이 소유한 저장 대상에서 요청 영상의 실제 수록 횟수를 조회한다."""
+        if not _resource_id(playlist_id):
+            raise PlaylistError("저장된 재생목록 ID를 확인하세요.")
+        counts: dict[str, int] = {}
+        for vid in video_ids:
+            if not isinstance(vid, str) or not VIDEO_ID.fullmatch(vid):
+                raise PlaylistError("대조할 영상 ID를 확인하세요.")
+            counts[vid] = 0
+
+        channel = _single_row(self._call(self.service.channels().list(
+            mine=True, part="id", maxResults=2, fields="nextPageToken,items(id)",
+        ), 1, read_subject="채널"))
+        if not _resource_id(channel.get("id")):
+            return SavedTargetAudit(None, "", "", None, {})
+        target = _single_row(self._call(self.service.playlists().list(
+            id=playlist_id, part="snippet,status,contentDetails", maxResults=2,
+            fields="nextPageToken,items(id,snippet(title,channelId),status/privacyStatus,contentDetails/itemCount)",
+        ), 1, read_subject="저장된 재생목록"))
+        info = _playlist_info(target)
+        if not info or info.id != playlist_id:
+            return SavedTargetAudit(None, "", "", None, {})
+        snippet = target.get("snippet")
+        owner = snippet.get("channelId") if isinstance(snippet, dict) else None
+        if not _resource_id(owner):
+            return SavedTargetAudit(None, info.title, info.privacy, None, {})
+        if channel["id"] != owner:
+            return SavedTargetAudit(False, info.title, info.privacy, None, {})
+
+        details = target.get("contentDetails")
+        expected = details.get("itemCount") if isinstance(details, dict) else None
+        if type(expected) is not int or expected < 0:
+            raise PlaylistError("저장된 목록의 전체 항목 수를 확인할 수 없습니다. 다시 조회하세요.")
+        rows = self._items(self.service.playlistItems(), strict=True, read_subject="저장된 재생목록 항목",
+                           playlistId=playlist_id, part="id,contentDetails",
+                           fields="nextPageToken,items(id,contentDetails/videoId)")
+        seen_items: set[str] = set()
+        for row in rows:
+            item_id = row.get("id") if isinstance(row, dict) else None
+            details = row.get("contentDetails") if isinstance(row, dict) else None
+            vid = details.get("videoId") if isinstance(details, dict) else None
+            # 같은 영상이 실제로 두 번 수록된 경우에는 서로 다른 playlistItem ID가 있다.
+            if not isinstance(item_id, str) or not item_id.strip() or item_id in seen_items:
+                raise PlaylistError("재생목록 항목을 구분할 수 없습니다. 다시 조회하세요.")
+            if not isinstance(vid, str) or not VIDEO_ID.fullmatch(vid):
+                raise PlaylistError("영상 ID를 확인할 수 없는 항목이 있어 수록 횟수를 확인할 수 없습니다.")
+            seen_items.add(item_id)
+            if vid in counts:
+                counts[vid] += 1
+        if len(seen_items) != expected:
+            raise PlaylistError("목록의 전체 항목 수와 조회한 항목 수가 다릅니다. 잠시 후 다시 조회하세요.")
+        return SavedTargetAudit(True, info.title, info.privacy, len(seen_items), counts)
 
     def mine(self) -> dict[str, str]:
         """페이지를 모두 순회하므로 제목이 같은 재생목록도 ID로 구분할 수 있다."""
